@@ -1166,6 +1166,31 @@ class AgentActivity(RecognitionHooks):
         )
         self._schedule_speech(handle, SpeechHandle.SPEECH_PRIORITY_NORMAL)
 
+    def _is_ignored_acknowledgement(self, text: str) -> bool:
+        ignore_phrases = self._session.options.interruption_ignore_phrases
+        if not text or not ignore_phrases:
+            return False
+
+        tokens = [tok[0].lower() for tok in split_words(text, split_character=True)]
+        if not tokens:
+            return False
+
+        normalized_phrases: list[tuple[str, ...]] = []
+        for phrase in ignore_phrases:
+            phrase_tokens = [tok[0].lower() for tok in split_words(phrase, split_character=True)]
+            if phrase_tokens:
+                normalized_phrases.append(tuple(phrase_tokens))
+
+        if not normalized_phrases:
+            return False
+
+        tokens_tuple = tuple(tokens)
+        if tokens_tuple in normalized_phrases:
+            return True
+
+        ignore_token_pool = {token for phrase_tokens in normalized_phrases for token in phrase_tokens}
+        return bool(ignore_token_pool) and all(token in ignore_token_pool for token in tokens)
+
     def _interrupt_by_audio_activity(self) -> None:
         opt = self._session.options
         use_pause = opt.resume_false_interruption and opt.false_interruption_timeout is not None
@@ -1184,6 +1209,13 @@ class AgentActivity(RecognitionHooks):
             # TODO(long): better word splitting for multi-language
             if len(split_words(text, split_character=True)) < opt.min_interruption_words:
                 return
+
+        if (
+            self._session.agent_state == "speaking"
+            and self._audio_recognition is not None
+            and self._is_ignored_acknowledgement(self._audio_recognition.current_transcript)
+        ):
+            return
 
         if self._rt_session is not None:
             self._rt_session.start_user_activity()
@@ -1364,6 +1396,13 @@ class AgentActivity(RecognitionHooks):
 
             # TODO(theomonnom): should we "forward" this new turn to the next agent/activity?
             return True
+
+        if self._session.agent_state == "speaking" and self._is_ignored_acknowledgement(
+            info.new_transcript
+        ):
+            self._cancel_preemptive_generation()
+            # ignore filler acknowledgements while the agent is speaking
+            return False
 
         if (
             self.stt is not None

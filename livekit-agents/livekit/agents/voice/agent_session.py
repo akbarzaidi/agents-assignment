@@ -78,6 +78,7 @@ class AgentSessionOptions:
     discard_audio_if_uninterruptible: bool
     min_interruption_duration: float
     min_interruption_words: int
+    interruption_ignore_phrases: Sequence[str]
     min_endpointing_delay: float
     max_endpointing_delay: float
     max_tool_steps: int
@@ -89,6 +90,9 @@ class AgentSessionOptions:
     preemptive_generation: bool
     tts_text_transforms: Sequence[TextTransforms] | None
     ivr_detection: bool
+
+
+DEFAULT_INTERRUPTION_IGNORE_PHRASES: tuple[str, ...] = ("yeah", "ok", "okay", "hmm", "right")
 
 
 Userdata_T = TypeVar("Userdata_T")
@@ -147,6 +151,7 @@ class AgentSession(rtc.EventEmitter[EventTypes], Generic[Userdata_T]):
         discard_audio_if_uninterruptible: bool = True,
         min_interruption_duration: float = 0.5,
         min_interruption_words: int = 0,
+        interruption_ignore_phrases: Sequence[str] | None = None,
         min_endpointing_delay: float = 0.5,
         max_endpointing_delay: float = 3.0,
         max_tool_steps: int = 3,
@@ -206,6 +211,10 @@ class AgentSession(rtc.EventEmitter[EventTypes], Generic[Userdata_T]):
                 register as an interruption. Default ``0.5`` s.
             min_interruption_words (int): Minimum number of words to consider
                 an interruption, only used if stt enabled. Default ``0``.
+            interruption_ignore_phrases (Sequence[str], optional): Words or phrases
+                that should be ignored as acknowledgements while the agent is
+                speaking. Defaults to a small list of affirmations (e.g., "yeah",
+                "ok", "hmm", "right").
             min_endpointing_delay (float): Minimum time-in-seconds the agent
                 must wait after a potential end-of-utterance signal (from VAD
                 or an EOU model) before it declares the user’s turn complete.
@@ -264,6 +273,11 @@ class AgentSession(rtc.EventEmitter[EventTypes], Generic[Userdata_T]):
 
         self._video_sampler = video_sampler
 
+        if interruption_ignore_phrases is None:
+            interruption_ignore_phrases = DEFAULT_INTERRUPTION_IGNORE_PHRASES
+
+        normalized_ignore_phrases = tuple(phrase.lower() for phrase in interruption_ignore_phrases)
+
         # This is the "global" chat_context, it holds the entire conversation history
         self._chat_ctx = ChatContext.empty()
         self._opts = AgentSessionOptions(
@@ -271,6 +285,7 @@ class AgentSession(rtc.EventEmitter[EventTypes], Generic[Userdata_T]):
             discard_audio_if_uninterruptible=discard_audio_if_uninterruptible,
             min_interruption_duration=min_interruption_duration,
             min_interruption_words=min_interruption_words,
+            interruption_ignore_phrases=normalized_ignore_phrases,
             min_endpointing_delay=min_endpointing_delay,
             max_endpointing_delay=max_endpointing_delay,
             max_tool_steps=max_tool_steps,
