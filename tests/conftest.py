@@ -16,6 +16,66 @@ TEST_CONNECT_OPTIONS = dataclasses.replace(DEFAULT_API_CONNECT_OPTIONS, retry_in
 
 
 @pytest.fixture
+def event_loop():
+    loop = asyncio.new_event_loop()
+    try:
+        asyncio.set_event_loop(loop)
+        yield loop
+    finally:
+        loop.run_until_complete(asyncio.sleep(0))
+        loop.close()
+        asyncio.set_event_loop(None)
+
+
+@pytest.hookimpl
+def pytest_pyfunc_call(pyfuncitem):
+    testfunction = pyfuncitem.obj
+    if asyncio.iscoroutinefunction(testfunction):
+        loop = pyfuncitem.funcargs.get("event_loop") or asyncio.new_event_loop()
+        should_close_loop = "event_loop" not in pyfuncitem.funcargs
+        call_kwargs = {
+            name: pyfuncitem.funcargs[name]
+            for name in pyfuncitem._fixtureinfo.argnames
+            if name in pyfuncitem.funcargs
+        }
+
+        asyncio.set_event_loop(loop)
+        try:
+            loop.run_until_complete(testfunction(**call_kwargs))
+        finally:
+            if should_close_loop:
+                loop.run_until_complete(asyncio.sleep(0))
+                loop.close()
+            asyncio.set_event_loop(None)
+        return True
+    return None
+
+
+@pytest.hookimpl
+def pytest_fixture_setup(fixturedef, request):
+    if inspect.iscoroutinefunction(fixturedef.func) or inspect.isasyncgenfunction(fixturedef.func):
+        loop = request.getfixturevalue("event_loop")
+        kwargs = {name: request.getfixturevalue(name) for name in fixturedef.argnames}
+
+        if inspect.isasyncgenfunction(fixturedef.func):
+            async_gen = fixturedef.func(**kwargs)
+
+            async def _start_gen():
+                return await async_gen.__anext__()
+
+            result = loop.run_until_complete(_start_gen())
+
+            def _finalizer() -> None:
+                loop.run_until_complete(async_gen.aclose())
+
+            fixturedef.addfinalizer(_finalizer)
+            return result
+
+        return loop.run_until_complete(fixturedef.func(**kwargs))
+    return None
+
+
+@pytest.fixture
 def job_process(event_loop):
     utils.http_context._new_session_ctx()
     yield

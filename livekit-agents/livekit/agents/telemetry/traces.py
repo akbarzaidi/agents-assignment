@@ -15,13 +15,8 @@ from opentelemetry._logs.severity import SeverityNumber
 from opentelemetry.exporter.otlp.proto.http import Compression
 from opentelemetry.exporter.otlp.proto.http._log_exporter import OTLPLogExporter
 from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExporter
-from opentelemetry.sdk._logs import (
-    LogData,
-    LoggerProvider,
-    LoggingHandler,
-    LogRecord,
-    LogRecordProcessor,
-)
+from opentelemetry.sdk._logs import LogRecordProcessor, LoggerProvider, LoggingHandler
+from opentelemetry.sdk._logs._internal import LogRecord, ReadWriteLogRecord
 from opentelemetry.sdk._logs.export import BatchLogRecordProcessor
 from opentelemetry.sdk.resources import SERVICE_NAME, Resource
 from opentelemetry.sdk.trace import SpanProcessor, TracerProvider
@@ -77,20 +72,23 @@ class _MetadataLogProcessor(LogRecordProcessor):
     def __init__(self, metadata: dict[str, AttributeValue]) -> None:
         self._metadata = metadata
 
-    def emit(self, log_data: LogData) -> None:
-        if log_data.log_record.attributes:
-            log_data.log_record.attributes.update(self._metadata)  # type: ignore
-            log_data.log_record.attributes.update(  # type: ignore
-                {"logger.name": log_data.instrumentation_scope.name}
-            )
+    def _add_metadata(self, log_record: ReadWriteLogRecord) -> None:
+        attributes = log_record.log_record.attributes
+        if attributes:
+            attributes.update(self._metadata)
         else:
-            log_data.log_record.attributes = self._metadata
+            log_record.log_record.attributes = dict(self._metadata)
 
-    def on_emit(self, log_data: LogData) -> None:
-        if log_data.log_record.attributes:
-            log_data.log_record.attributes.update(self._metadata)  # type: ignore
-        else:
-            log_data.log_record.attributes = self._metadata
+        if log_record.instrumentation_scope:
+            log_record.log_record.attributes.update(  # type: ignore[arg-type]
+                {"logger.name": log_record.instrumentation_scope.name}
+            )
+
+    def emit(self, log_record: ReadWriteLogRecord) -> None:
+        self._add_metadata(log_record)
+
+    def on_emit(self, log_record: ReadWriteLogRecord) -> None:
+        self._add_metadata(log_record)
 
     def shutdown(self) -> None:
         pass
